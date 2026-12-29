@@ -1,0 +1,23 @@
+Package: idi
+Title: Index Date Imputation
+Version: 1.0.0
+Date: 2026-12-01
+Authors@R: 
+    c(person("Quentin", "Le Coent", , "qlecoen1@jh.edu", role = c("aut", "cre")),
+      person("Chen","Hu", role = "aut"))
+Depends: R (>= 3.5.0)
+Imports: ggplot2, survival, MatchIt
+Description: Estimates the distribution of the truncation times (index dates) in a single-arm trial and uses it to impute an index date 
+  in an external control cohort. Propensity score adjustments are available to account for potential covariate imbalances.
+License: GPL (>= 2.0)
+Encoding: UTF-8
+Author: Quentin Le Coent [aut, cre],
+  Chen Hu [aut]
+Maintainer: Quentin Le Coent <qlecoen1@jh.edu>
+Suggests: knitr, rmarkdown
+VignetteBuilder: knitr
+Config/roxygen2/version: 8.1.0
+NeedsCompilation: no
+Packaged: 2026-12-01 17:58:09 UTC; Quent
+Repository: CRAN
+Date/Publication: 2026-12-29 15:50:02 UTC

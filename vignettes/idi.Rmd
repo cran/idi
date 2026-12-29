@@ -1,0 +1,467 @@
+---
+title: "IDI: Index Date Imputation for Externally Controlled Trials"
+output: rmarkdown::html_vignette
+author: "Quentin Le Coent, Chen Hu"
+vignette: >
+  %\VignetteIndexEntry{idi}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+```{r, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>"
+)
+```
+
+## Package installation
+
+This is the vignette of the **IDI** package version `r packageVersion('idi')`.
+
+The package can be installed from a terminal with the command
+`R CMD INSTALL` or from a R session with the function
+`install.packages()`.
+
+## Introduction
+
+The **IDI** package provides a framework to analyze survival data in the context 
+of externally controlled trials (ECTs) with delayed treatment initiation. 
+
+The data should be composed of two groups: a single-arm trial and an 
+external control cohort. Patients in the single-arm trial initiated an 
+treatment of interest at an initiation time missing in the external control 
+cohort.
+
+The estimand of interest is the treatment effect on a survival 
+outcome indexed at the treatment initiation time. Since this initiation time
+is missing in the external control cohort, the package imputes it from an 
+untruncated distribution estimated using the observed initiation times in the 
+single-arm trial. 
+
+In order to apply **IDI**, the data should have the following minimal 
+structure:
+
+group | time | event | initiation |
+|-------|-----|--------|--------|--------|
+1 | 13 | 1 | 4 |
+1 | 6  | 0 | 3 |
+1 | 11 | 1 | NA |
+0 | 3  | 1 | NA |
+0 | 5  | 0 | NA |
+
+- A binary `group` indicator variable, with 1 denoting the single-arm trial
+and 0 denoting the external control cohort. 
+- `time`: The primary survival outcome, indexed at a common baseline time 
+for both groups
+- `event`: The censoring event indicator
+- `initiation`: The treatment initiation time for treated patients of the 
+single-arm trial. 
+
+For the single-arm trial, `group = 1`, patient with `initiation` missing are 
+considered as non-initiators, i.e., patients who entered the single-arm trial at
+baseline but did not subsequently initiate the treatment of interest.
+Information from these patients will still be used to estimate the initiation 
+time distribution and propensity score model (if necessary), 
+but will not be part of the final outcome analysis.
+
+Any other variables accounting for potential confounding factors should also
+be included in the dataset.
+
+Because the external control patients do not have a treatment initiation
+time, the **IDI** package uses the `initiation` variable to estimate
+the treatment initiation time distribution from treated patients of 
+the single-arm trial and uses this distribution to impute an index time 
+to every external control patient.
+
+Analysis are then performed on the index-adjusted survival outcome.
+
+Since the index date imputation introduces variability, non-parametric 
+bootstrap or multiple imputation techniques can be used to average it out and
+provide correct standard error estimates. 
+
+Additionally, because there is no guarantee that the single-arm trial population 
+and external control population are exchangeable at the baseline index time, 
+propensity score adjustment is possible.
+
+## Usage
+
+The main function of the package is the `idi` function, whose arguments are
+
+```{r, eval = FALSE, include  = TRUE}
+idi(data = NULL, type.ps = "weighting", formula.ps = NULL,
+    link.ps = "logit", estimand = 'ATT', grp.var = NULL,
+    time.var = NULL, index.var = NULL, int.var = NULL,
+    evt.var = NULL, ps.weight = NULL, nboot = 100,
+    data.boot = FALSE, eval.times  = NULL, type.boot = 1,
+    data.only = FALSE, seed = 1)
+```
+
+
+- `data`: A data.frame object containing both the single-arm trial and
+external control patients
+- `type.ps`: Indicator of the type of propensity score adjustment 
+between the two populations at baseline, either 'weighting', 'matching' 
+or 'none'
+- `formula.ps`: A formula with the left-hand side containing the group 
+variable and the right-hand side containing the confounder variables
+- `link.ps` The link function in the propensity
+score model compatible with the quasi-binomial family. Default is logit.
+- `estimand` The type of estimand used with the propensity score
+weighting. Available options are 'ATT', 'ATE' and 'ATO'. Default is 'ATT'.
+- `grp.var`: The name of the group variable in `data`
+- `time.var`: The name of the follow-up variable in `data`, indexed at a 
+common baseline timepoint for both groups.
+- `index.var`: A string containing the name of the post-baseline truncation time 
+in 'data'. For the control group, missing values will be imputed.
+- `int.var`: Optional variable containing the name of a variable used to 
+assess eligibility of the external control patient at the imputed index date
+- `evt.var`: The censoring event indicator.
+- `ps.weight` Optional. A string of the variable in `data` that contains
+pre-specified propensity score adjustment weights.
+- `nboot`: Number of bootstrap replicate, or multiple imputations, to be used
+for inference
+- `data.boot`: A binary indicator. If set to `TRUE` the function will return
+all bootstrapped datasets
+- `eval.times`: Optional. A vector indicating the times at which the survival
+in both group be evaluated.
+- `type.boot`: Controls how the variability introduced by the index date
+imputation is accounted for. Possible values are 1 for non-parametric
+bootstrap and 2 for multiple imputation. Default is 1.
+- `data.only`: A binary variable. If set to 'TRUE', no analysis
+will be performed by the function and only the 'nboot' datasets will be
+returned. Default is 'FALSE'. Cannot be set to 'TRUE' if argument
+'data.boot' is set to 'FALSE'
+- `seed`: An integer used to set the seed in the `set.seed()` function.
+Default is 1.
+
+The `index.var` variable is used to estimate the distribution of the
+truncation times
+$R$, $F_R(\cdot)$.
+
+Index dates are imputed to every external control patient $i$, 
+$\hat R_i \sim \hat F_r(\cdot)$ and the follow-up survival time `time.var`, $Y$
+is indexed at $\hat R_i$, $\tilde Y_i = Y_i - \hat R_i$. 
+For treated patients of the single-arm trial, 
+follow-up is indexed at the observed $R$, $\tilde Y_i = Y_i - R_i$. 
+
+By default, after imputation of an index date $\hat R$, external control 
+patients whose follow-up ends prior to $\hat R$, i.e. with $\tilde Y_i < 0$
+are excluded from the final analysis. 
+
+If the variable `int.var` is specified, external control patient
+selection will also be based on this intermediate variable. In that case,
+external control patients with $\min(Y, \text{int.var}) - \hat R < 0$ are 
+excluded from the analysis. The outcome of interest still 
+remains $\tilde Y = Y - \hat R$.
+
+If `int.var` is specified, the data should contain an additional variable whose 
+name in the dataset corresponds to the `int.var` argument:
+
+| Treatment | Time | Evt | Initiation | Int Var
+|-------|-----|--------|--------|--------|
+| 1  | 13 | 1 | 4 | 5
+| 1  | 6  | 0 | 3 | 4
+| 0  | 11   | 1 | NA | 2
+| 0  | 3   | 1 | NA | 3
+
+
+
+The propensity score adjustment, either weighting or matching, is based 
+on the model 
+
+$$
+\text{grp.var} \sim \text{confounders}
+$$
+
+
+## Outputs
+
+The `idi` function outputs the following objects:
+
+- `log.HR`: A list containing the estimate, standard error, p-value and
+95% confidence interval of the marginal log hazard ratio
+- `HR`: A list containing the estimate, standard error, p-value and
+95% confidence interval of the marginal hazard ratio
+- `data`: The provided dataset
+- `data.out`: The single dataset after imputation and propensity score
+adjustement
+- `est.boot`: Vector containing the bootstrapped estimated log hazard ratios
+- `est.hr.boot`: Vector containing the bootstrapped estimated hazard ratios
+- `data.boot`: A list containing the bootstrapped datasets. Only
+returned if the argument 'data.boot' is set to 'TRUE'.
+- `type.ps`: The type of propensity score adjustment used,
+either 'matching' or 'weighting'
+- `estimand` The type of estimand the approach targets. Either 'ATT',
+'ATE', 'ATO', 'ATU' or as defined by user-supplied weights.
+- `type.boot` The type of bootstrap approach used to account for the
+variability introduced by the index date imputation.
+Either non-parametric bootstrap or multiple imputation.
+- `surv_obj`: A 'survfit' object to estimate the Kaplan-Meier curves
+of the treated cohort of the single-arm trial and external-control
+at the index date.
+- `sample.sizes`: A list containing a summary of the average sample-sizes
+of the bootstrapped dataset after imputation. For the External Control Cohort
+the range of the sample sizes is also provided. When propensity score weighting 
+is used, these sample sizes correspond to effective sample sizes.
+- `eval.times`: A vector of the times points at which survival and
+survival differences are evaluated.
+- `surv.est`: A data.frame object containing estimated survivals 
+in the treated cohort of the single-arm trial and external control group, 
+with their confidence intervals.
+- `surv.diff`: A data.frame object containing the estimated survival
+differences and their associated 95% confidence interval.
+- `median.surv` A data.frame object containing the estimated median
+survival time and associated 95% confidence interval in each group.
+- `Call`: The call to the function.
+-  `data.only` A boolean variable indicating whether no analysis was
+performed and only the adjusted datasets were returned.
+- `vars`: A list containing the different variables used for the
+analysis, including the treatment indicator, the predictors, the follow-up
+and event indicator as well as the index time variable.
+- `surv.plot`: A ggplot object showing the estimated survival curves
+at the adjusted index date with their associated confidence intervals.
+The external control survival curve is based on the average of the
+`nboot` estimated curves.
+- `smds.plot`: A ggplot object showing the covariates imbalance between
+the treated cohort of single-arm trial and external control cohort before 
+and after index date imputation and propensity score adjustment.
+- `index.diag.plot`: A Q-Q plot comparing the empirical
+distribution of the index times observed in the treated cohort the imputed
+times in the adjusted external control cohort.
+
+## Example
+
+A toy example is provided with the IDI package. The R object `data_idi` contains
+a simulated dataset `data_idi` that can be used with the `idi` function. 
+It can be loaded using the command `data("data_idi")`, 
+and has the following structure:
+
+```{r, eval = TRUE, echo = FALSE}
+require(idi)
+data("data_idi")
+head(data_idi)
+```
+
+
+This dataset was simulated with an underlying null treatment effect, i.e., 
+the treatment effect between in the single-arm population, 
+indexed at the treatment initiation time is 0.
+
+Without index date alignment, a naive Cox model, adjusted on the variables 
+`X1` and `X2` gives:
+
+```{r, eval = TRUE, echo = TRUE}
+require(survival)
+
+# Naive analysis dataset: compare the external control patients (G = 0)
+# with treated patients of the single-arm trial (G = 1 and !is.na(R))
+
+data_naive = data_idi[(data_idi[,'G'] == 0) | 
+                        (data_idi[,'G'] == 1 & !is.na(data_idi[,'R'])), ]
+
+mm  <- coxph(Surv(tsurv,delta) ~ X1 + X2 + G,data = data_naive)
+print(mm)
+```
+
+With an estimated hazard ratio of approximately 0.57, this model finds a large
+treatment benefit in favor of the treated group.
+
+The estimated Kaplan-Meier curves of the treated and external control group
+are,
+
+```{r, eval = TRUE, echo  = FALSE, fig.width=12, fig.height=6, out.width="80%"}
+fit <- survfit(Surv(tsurv,delta)~ factor(G),data = data_naive)
+plot(fit,
+     conf.int = TRUE,
+     col = c("red", "blue"),
+     lty = 1,
+     xlab = "Time",
+     ylab = "Survival probability")
+
+legend("topright",
+       legend = levels(factor(data_naive$G)),
+       col = c("red", "blue"),
+       lty = 1,
+       title = "Group")
+```
+
+This bias in favor of the treated group is due the following factors:
+- Index date mis-alignment and left-truncation 
+- Covariate imbalance / confounding at baseline
+
+
+To account for this bias the function `idi` can be called with the following 
+instructions,
+
+```{r, eval = TRUE, echo = TRUE}
+require(idi)
+data("data_idi")
+res=idi(data = data_idi, 
+         type.ps = "weighting",
+         formula.ps =  G ~ X1+X2,
+         grp.var = 'G',
+         time.var = "tsurv", 
+         type.boot = 1,
+         index.var = 'R',
+         evt.var = "delta",
+         data.boot = FALSE,
+         nboot = 50)
+```
+
+
+In this call, the type of propensity score adjustment between 
+the single-arm trial and external control populations is a weighting approach. 
+The factor used for adjustment are `X1` and `X2`.
+The argument `type.boot = 1` indicates that the variability introduced by 
+the index date imputation is accounted through non-parametric bootstrap, with 
+`nboot = 50` bootstraps to be used.
+
+The `idi` function returns an R object of class `idi`.
+
+The usual R functions `print`, `summary` and `plot` can be used with the 
+object `res`:
+
+```{r, eval  = FALSE, echo = TRUE}
+summary(res)
+```
+
+
+The results of this command are:
+
+```{r, eval  = TRUE, echo = FALSE}
+summary(res)
+```
+
+From this we can see that the estimated marginal log hazard ratio is
+`r format(round(res$log.HR[[1]],3), nsmall = 3)` 
+with its 95% confidence interval
+(`r format(round(res$log.HR[[4]],3), nsmall = 3)`,
+`r format(round(res$log.HR[[5]],3), nsmall = 3)`).
+
+The associated hazard-ratio is `r format(round(res$HR[[1]],3), nsmall = 3)`, 
+and its 95% confidence interval is 
+(`r format(round(res$HR[[4]],3), nsmall = 3)`,
+`r format(round(res$HR[[5]],3), nsmall = 3)`).
+
+These results are consistent with the underlying simulation truth of 
+no treatment effect.
+
+The p-value can be obtained with
+```{r, eval = TRUE}
+res$log.HR$p.value
+```
+
+The `plot` function can also be used with the `res` object. Three plots will 
+be displayed.
+
+The first two plots are diagnostic tools to assess the goodness of the
+truncation time distribution and the covariate balance adjustments.
+
+The first plot is a Q-Q plot comparing the imputed index time distribution 
+in the final external control cohort with the observed index time distribution 
+of the $R$ in the treated cohort of the single-arm trial.
+
+This first plot can be obtained with:
+
+```{r, eval = TRUE, echo  = FALSE, fig.width=12, fig.height=6, out.width="80%"}
+plot(res$index.diag.plot)
+```
+
+The second plot is a diagnostic tool to assess to goodness of the 
+propensity score adjustment through the Standardized Mean Difference (SMD) 
+for each confounding factor before and after adjustment in each group. 
+The SMD for a covariate \( X \) is defined as:
+\begin{equation}\label{eq:smd}
+\operatorname{SMD}(X) = \frac{\bar X_1 - \bar X_0}{s_p},
+\end{equation}
+where \( \bar X_1 \) and \( \bar X_0 \) are the sample means of \( X \) 
+in the treated and external control cohorts, respectively. 
+The pooled standard deviation \( s_p \) is given by:
+\[
+s_p = \sqrt{\frac{(n_1 - 1) s_1^2 + (n_0 - 1) s_0^2}{n_1 + n_0 - 2}},
+\]
+where \( s_1^2 \) and \( s_0^2 \) are the sample variances of $X$ 
+in the treated and external control cohorts, respectively.
+
+When PS weighting is used, both the sample means and variances should be 
+computed using the PS weights \( w_i \). 
+Specifically, for each group \( g \in \{0,1\} \), we compute:
+\[
+\bar X_{wg} = \frac{\sum_{i=1}^{n_g} w_{ig} X_{ig}}{\sum_{i=1}^{n_g} w_{ig}}
+\]
+and the SMD is given by, 
+\begin{equation}
+\operatorname{SMD}(X) = \frac{\bar X_{w1} - \bar X_{w0}}{s_p},
+\end{equation}
+where \(s_p\) remains the unweighted pooled standard deviation.
+
+This plot can be obtained with: 
+
+```{r, eval = TRUE, echo  = FALSE, fig.width=12, fig.height=6, out.width="80%"}
+plot(res$smds.plot)
+```
+
+
+The third plot is the estimated survival at the adjusted index date in each arm.
+The survival of the external control group is based on the average of the
+`nboot` estimated survival after imputation, and the associated confidence 
+interval.
+
+This plot can be obtained with:
+
+```{r, eval = TRUE, echo  = FALSE, fig.width=12, fig.height=6, out.width="80%"}
+plot(res$surv.plot)
+```
+
+
+All three plots can be obtained altogether with the command
+
+
+```{r, eval = FALSE, include= TRUE, echo = TRUE}
+plot(res)
+```
+
+
+The survival difference between the treated and external control cohorts is also
+reported in the data frame `surv.diff` contained in the output object:
+
+```{r, eval = TRUE, include= TRUE, echo = TRUE}
+head(res$surv.diff)
+```
+
+The columns `Est` corresponds to the estimation of the survival difference based
+on a single replicate while `Average` is based the average survival differences
+based on the `nboot` replicates. The `Lower` and `Upper` columns correspond to 
+the lower and upper bound of the 95% point-wise confidence interval. 
+
+This difference can be plotted:
+
+```{r, eval = TRUE, include= TRUE, echo = TRUE, fig.width=12, fig.height=6, out.width="80%"}
+plot(x = res$surv.diff$time, y =  res$surv.diff$Average, lty = 1,
+     ylim = c(min(res$surv.diff$Lower),max(res$surv.diff$Upper)),
+     xlab = "Time",
+     ylab = "Survival difference")
+lines(x = res$surv.diff$time, y = res$surv.diff$Upper, lty = 2)
+lines(x = res$surv.diff$time, y = res$surv.diff$Lower, lty = 2)
+```
+
+
+## Further analyses
+
+While the `IDI` package provides summary metrics such as the
+marginal hazard ratio or Kaplan-Meier estimates, its primary objective is 
+to adjust the external control cohort so that at the imputed index date 
+valid comparisons with the treated cohort can be made. Any other 
+survival analysis techniques that compare the
+survival between two groups, such as Restricted Mean Survival Time (RMST), 
+log-rank test, or parametric/non-parametric models 
+could in principle be used in combination with `IDI`. If one wants to apply 
+other methods than those provided by the package, one possibility is 
+to work directly with the adjusted datasets, by setting the argument 
+`data.boot` to `TRUE`. This will return all the datasets 
+(after non-parametric bootstrap if, if `type.boot = 1` or after 
+multiple imputation if `type.boot = 2`). From  these datasets, the user can 
+apply any analyses of their choice, but pooling of the results should account 
+for the type of bootstrap that was used to  generate the dataset, i.e. 
+if `type.boot = 2` then methods for multiple imputation like Rubin's rules 
+should be used.
